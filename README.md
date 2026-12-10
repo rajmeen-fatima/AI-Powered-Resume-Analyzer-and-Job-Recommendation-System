@@ -147,4 +147,5 @@ http://127.0.0.1:5000
 **Q5: How are missing skills prioritized in the learning roadmap?**
 > **Answer**: By calculating global market demand frequency across all jobs in the database. Missing skills requested by multiple job roles are given higher study priority.
 > testing for screenshot
+> testing again
 > 
