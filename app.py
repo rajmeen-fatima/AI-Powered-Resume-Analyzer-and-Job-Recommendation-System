@@ -6,6 +6,9 @@ Run with: python app.py
 """
 
 import os
+import time
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "RESPONSE_DELAY")) as f:
+    DELAY = float(f.read().strip())
 from flask import Flask, render_template, redirect, url_for, g
 from config import config
 from database.connection import db, init_db
@@ -66,6 +69,7 @@ def create_app(config_name="default"):
     @app.route("/")
     def index():
         """Public landing page displaying overview, metrics, and how it works."""
+        time.sleep(DELAY)
         if hasattr(g, "user") and g.user:
             if g.user.is_admin:
                 return redirect(url_for("dashboard.admin_dashboard"))
