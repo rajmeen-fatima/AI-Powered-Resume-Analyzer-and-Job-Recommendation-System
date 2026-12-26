@@ -1,105 +1,32 @@
 pipeline {
     agent any
-
+    options { disableConcurrentBuilds() }
+    triggers { githubPush() }
     environment {
-        TEST_REPO_URL = "https://github.com/rajmeen-fatima/resume-analyzer-selenium-tests.git"
-        TEST_IMAGE    = "resume-selenium-tests"
+        IMAGE = "rajmeenfatima/a4-web:${BUILD_NUMBER}"
+        KUBECONFIG = '/var/lib/jenkins/.kube/config'
     }
-
     stages {
-        stage('Checkout App & Get Committer Email') {
+        stage('Build') {
+            steps { sh 'docker build -t $IMAGE .' }
+        }
+        stage('Push') {
             steps {
-                checkout scm
-                script {
-                    env.COMMITTER_EMAIL = sh(
-                        script: "git log -1 --pretty=format:'%ae'",
-                        returnStdout: true
-                    ).trim()
-                    env.COMMIT_HASH = sh(
-                        script: "git log -1 --pretty=format:'%h'",
-                        returnStdout: true
-                    ).trim()
-                    env.COMMIT_AUTHOR = sh(
-                        script: "git log -1 --pretty=format:'%an'",
-                        returnStdout: true
-                    ).trim()
-                    echo "Triggered by ${env.COMMIT_AUTHOR} <${env.COMMITTER_EMAIL}> at commit ${env.COMMIT_HASH}"
+                withCredentials([usernamePassword(credentialsId: 'dockerhub',
+                        usernameVariable: 'DH_USER', passwordVariable: 'DH_PASS')]) {
+                    sh 'echo "$DH_PASS" | docker login -u "$DH_USER" --password-stdin'
+                    sh 'docker push $IMAGE'
                 }
             }
         }
-
-        stage('Fetch Selenium Test Code from GitHub') {
+        stage('Deploy') {
             steps {
-                sh """
-                    rm -rf selenium-tests
-                    git clone ${TEST_REPO_URL} selenium-tests
-                """
-            }
-        }
-
-        stage('Build & Deploy App + MySQL Containers') {
-            steps {
-                sh '''
-                    docker compose down || true
-                    docker compose up -d --build
-                '''
-            }
-        }
-
-        stage('Wait for App Health Check') {
-            steps {
-                sh '''
-                    for i in $(seq 1 30); do
-                        if curl -sf http://localhost:5000/api/health; then
-                            echo "Application is UP and connected!"
-                            exit 0
-                        fi
-                        echo "Waiting for Flask + MySQL ($i/30)..."
-                        sleep 3
-                    done
-                    docker compose logs
-                    exit 1
-                '''
-            }
-        }
-
-        stage('Run Containerized Selenium Tests') {
-            steps {
-                sh """#!/bin/bash
-                    set -o pipefail
-                    docker build -t ${TEST_IMAGE} ./selenium-tests
-                    mkdir -p test-results
-                    docker run --rm --network host \
-                        -e APP_URL=http://localhost:5000 \
-                        -v "\$PWD/test-results:/results" \
-                        ${TEST_IMAGE} \
-                        pytest -v --junitxml=/results/junit.xml --html=/results/report.html --self-contained-html | tee test-results/test_output.txt
-                """
+                sh 'kubectl set image deployment/web web=$IMAGE'
+                sh 'kubectl rollout status deployment/web --timeout=300s'
             }
         }
     }
-
     post {
-        always {
-            script {
-                def testOutput = fileExists('test-results/test_output.txt') ? readFile('test-results/test_output.txt') : 'No test output generated.'
-                if (env.COMMITTER_EMAIL) {
-                    emailext(
-                        to: env.COMMITTER_EMAIL,
-                        subject: "Jenkins Pipeline [${currentBuild.currentResult}] - ${env.JOB_NAME} #${env.BUILD_NUMBER}",
-                        body: """
-                            <h3>AI Resume Analyzer - Automated Test Report</h3>
-                            <p><b>Pipeline Status:</b> ${currentBuild.currentResult}</p>
-                            <p><b>Commit:</b> ${env.COMMIT_HASH} by ${env.COMMIT_AUTHOR} (${env.COMMITTER_EMAIL})</p>
-                            <p><b>Live Deployment URL:</b> http://3.106.68.52:5000</p>
-                            <h4>Selenium Test Results:</h4>
-                            <pre>${testOutput}</pre>
-                        """,
-                        mimeType: 'text/html',
-                        attachmentsPattern: 'test-results/report.html,test-results/test_output.txt'
-                    )
-                }
-            }
-        }
+        always { sh 'docker rmi $IMAGE || true' }
     }
 }
